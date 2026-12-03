@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5eee4">
+<title>龙娘五子棋</title>
+<style>
+:root{--bg:#f5eee4;--paper:#fffaf2;--ink:#3b3028;--muted:#88796b;--accent:#bd6547;--line:#9b704b;--black:#24211f;--white:#fff}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(145deg,#f7eee2,#eee0d0);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;justify-content:center;padding:22px 14px}
+main{width:min(100%,680px)}
+header{text-align:center;margin:4px 0 16px}
+h1{font-size:clamp(26px,6vw,36px);margin:0 0 5px;letter-spacing:2px}
+.subtitle{color:var(--muted);font-size:14px}
+.panel{background:var(--paper);border:1px solid #e6d5c1;border-radius:18px;padding:14px;box-shadow:0 10px 30px #62452a12}
+.status{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 2px 12px;flex-wrap:wrap}
+#message{font-weight:650}
+.turn{font-size:13px;color:var(--muted)}
+.board-wrap{width:100%;aspect-ratio:1;max-width:620px;margin:auto;background:#dcae70;border-radius:8px;padding:2.3%;box-shadow:inset 0 0 0 1px #a87643}
+canvas{display:block;width:100%;height:100%;touch-action:manipulation;cursor:pointer}
+.controls{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+button{border:0;border-radius:11px;padding:11px 16px;font:600 14px system-ui;cursor:pointer;background:#ead9c5;color:var(--ink);flex:1;min-width:100px}
+button.primary{background:var(--accent);color:white}
+button:disabled{opacity:.45;cursor:not-allowed}
+.note{font-size:12px;line-height:1.6;color:var(--muted);margin:12px 3px 0}
+footer{text-align:center;color:var(--muted);font-size:12px;margin:14px}
+@media(max-width:420px){body{padding:14px 9px}.panel{padding:10px}.controls button{padding:10px 8px;min-width:0}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>龙娘五子棋</h1>
+  <div class="subtitle">你执黑先行 · 龙娘执白应战</div>
+</header>
+<section class="panel">
+  <div class="status">
+    <div id="message">轮到你了，请落下第一子。</div>
+    <div class="turn" id="turn">黑棋 · 你的回合</div>
+  </div>
+  <div class="board-wrap"><canvas id="board" aria-label="15乘15五子棋棋盘"></canvas></div>
+  <div class="controls">
+    <button class="primary" id="undo">悔棋</button>
+    <button id="restart">重新开始</button>
+  </div>
+  <p class="note">点击棋盘交叉点落子。连成横、竖或斜向五子即获胜。悔棋会撤销最近一轮双方的落子。</p>
+</section>
+<footer>第一版 · 单机对弈</footer>
+</main>
+<script>
+(() => {
+  "use strict";
+  const SIZE=15, EMPTY=0, BLACK=1, WHITE=2;
+  const canvas=document.getElementById("board"), ctx=canvas.getContext("2d");
+  const message=document.getElementById("message"), turnLabel=document.getElementById("turn");
+  const undoBtn=document.getElementById("undo"), restartBtn=document.getElementById("restart");
+  let board, history, gameOver, current, cell, margin, dpr;
+
+  function reset(){
+    board=Array.from({length:SIZE},()=>Array(SIZE).fill(EMPTY));
+    history=[]; gameOver=false; current=BLACK;
+    setMessage("轮到你了，请落下第一子。");
+    updateUI(); draw();
+  }
+  function setMessage(s){message.textContent=s;}
+  function updateUI(){
+    turnLabel.textContent=gameOver?"对局结束":current===BLACK?"黑棋 · 你的回合":"白棋 · 龙娘思考中";
+    undoBtn.disabled=history.length===0;
+  }
+  function resize(){
+    const rect=canvas.getBoundingClientRect();
+    dpr=Math.max(1,window.devicePixelRatio||1);
+    canvas.width=Math.round(rect.width*dpr); canvas.height=Math.round(rect.height*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    const w=rect.width; margin=w*0.055; cell=(w-2*margin)/(SIZE-1);
+    draw();
+  }
+  function draw(){
+    if(!ctx||!cell)return;
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    ctx.clearRect(0,0,w,h);
+    ctx.fillStyle="#dcae70";ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle="#80552f";ctx.lineWidth=1;
+    for(let i=0;i<SIZE;i++){
+      const p=margin+i*cell;
+      ctx.beginPath();ctx.moveTo(margin,p);ctx.lineTo(margin+14*cell,p);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(p,margin);ctx.lineTo(p,margin+14*cell);ctx.stroke();
+    }
+    [3,7,11].forEach(r=>[3,7,11].forEach(c=>{
+      ctx.beginPath();ctx.arc(margin+c*cell,margin+r*cell,Math.max(2,cell*.075),0,Math.PI*2);
+      ctx.fillStyle="#80552f";ctx.fill();
+    }));
+    for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++)if(board[r][c])drawStone(r,c,board[r][c]);
+    if(history.length){
+      const last=history[history.length-1];
+      ctx.strokeStyle=last.color===BLACK?"#fff":"#a33d2b";ctx.lineWidth=1.5;
+      ctx.strokeRect(margin+last.c*cell-cell*.17,margin+last.r*cell-cell*.17,cell*.34,cell*.34);
+    }
+  }
+  function drawStone(r,c,color){
+    const x=margin+c*cell,y=margin+r*cell,rad=cell*.43;
+    const g=ctx.createRadialGradient(x-rad*.32,y-rad*.38,rad*.08,x,y,rad*1.2);
+    if(color===BLACK){g.addColorStop(0,"#66615d");g.addColorStop(1,"#171514");}
+    else{g.addColorStop(0,"#fff");g.addColorStop(1,"#d8d4ce");}
+    ctx.beginPath();ctx.arc(x,y,rad,0,Math.PI*2);ctx.fillStyle=g;ctx.fill();
+    ctx.strokeStyle=color===BLACK?"#171514":"#aaa39a";ctx.lineWidth=.7;ctx.stroke();
+  }
+  function inside(r,c){return r>=0&&r<SIZE&&c>=0&&c<SIZE;}
+  function wins(r,c,color){
+    const dirs=[[1,0],[0,1],[1,1],[1,-1]];
+    return dirs.some(([dr,dc])=>{
+      let count=1;
+      for(const sign of [-1,1]){
+        let nr=r+dr*sign,nc=c+dc*sign;
+        while(inside(nr,nc)&&board[nr][nc]===color){count++;nr+=dr*sign;nc+=dc*sign;}
+      }
+      return count>=5;
+    });
+  }
+  function place(r,c,color){
+    if(gameOver||!inside(r,c)||board[r][c]!==EMPTY)return false;
+    board[r][c]=color;history.push({r,c,color});current=color===BLACK?WHITE:BLACK;
+    draw();
+    if(wins(r,c,color)){
+      gameOver=true;
+      setMessage(color===BLACK?"你赢了！这局下得不错。":"龙娘赢下了这一局。再来一盘？");
+    }else if(history.length===SIZE*SIZE){
+      gameOver=true;setMessage("平局！棋盘已满。");
+    }else{
+      setMessage(color===BLACK?"龙娘正在思考……":"轮到你了。");
+    }
+    updateUI();return true;
+  }
+  function evaluateLine(r,c,color){
+    const dirs=[[1,0],[0,1],[1,1],[1,-1]];
+    let score=0;
+    for(const [dr,dc] of dirs){
+      let count=1,open=0;
+      for(const sign of [-1,1]){
+        let nr=r+dr*sign,nc=c+dc*sign;
+        while(inside(nr,nc)&&board[nr][nc]===color){count++;nr+=dr*sign;nc+=dc*sign;}
+        if(inside(nr,nc)&&board[nr][nc]===EMPTY)open++;
+      }
+      const weights={1:1,2:12,3:90,4:1200,5:1000000};
+      score+=(weights[Math.min(count,5)]||1)*(open===2?1:open===1?.55:0);
+    }
+    return score;
+  }
+  function chooseAI(){
+    let candidates=[];
+    for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){
+      if(board[r][c]!==EMPTY)continue;
+      let near=false;
+      for(let dr=-2;dr<=2&&!near;dr++)for(let dc=-2;dc<=2;dc++){
+        if(inside(r+dr,c+dc)&&board[r+dr][c+dc]!==EMPTY){near=true;break;}
+      }
+      if(near||history.length===0)candidates.push([r,c]);
+    }
+    let best=null,bestScore=-Infinity;
+    for(const [r,c] of candidates){
+      board[r][c]=WHITE;
+      const attack=evaluateLine(r,c,WHITE);
+      board[r][c]=BLACK;
+      const defend=evaluateLine(r,c,BLACK);
+      board[r][c]=EMPTY;
+      const center=14-(Math.abs(7-r)+Math.abs(7-c));
+      const score=Math.max(attack,defend*1.08)+center*.15+Math.random()*.01;
+      if(score>bestScore){bestScore=score;best=[r,c];}
+    }
+    return best||[7,7];
+  }
+  function aiMove(){
+    if(gameOver||current!==WHITE)return;
+    const move=chooseAI();
+    if(move)place(move[0],move[1],WHITE);
+  }
+  canvas.addEventListener("click",e=>{
+    if(gameOver||current!==BLACK)return;
+    const rect=canvas.getBoundingClientRect();
+    const x=e.clientX-rect.left,y=e.clientY-rect.top;
+    const c=Math.round((x-margin)/cell),r=Math.round((y-margin)/cell);
+    if(!inside(r,c))return;
+    const px=margin+c*cell,py=margin+r*cell;
+    if(Math.hypot(x-px,y-py)>cell*.48)return;
+    if(place(r,c,BLACK)&&!gameOver){
+      window.setTimeout(aiMove,260);
+    }
+  });
+  undoBtn.addEventListener("click",()=>{
+    if(!history.length)return;
+    // 撤销用户最近一手，以及此前 AI 的回应（如果存在）。
+    const last=history.pop();board[last.r][last.c]=EMPTY;
+    if(history.length&&history[history.length-1].color===WHITE){
+      const ai=history.pop();board[ai.r][ai.c]=EMPTY;
+    }
+    gameOver=false;current=BLACK;
+    setMessage("已悔棋，轮到你了。");updateUI();draw();
+  });
+  restartBtn.addEventListener("click",reset);
+  window.addEventListener("resize",resize);
+  resize();reset();
+})();
+</script>
+</body>
+</html>
